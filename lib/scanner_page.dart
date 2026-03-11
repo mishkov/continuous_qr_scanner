@@ -93,8 +93,10 @@ class _ScannerPageState extends State<ScannerPage> {
     final double top = _previewMargin;
     final double bottom = (availableSize.height - _previewSize - _previewMargin)
         .clamp(_previewMargin, double.infinity);
-    final double middle = ((availableSize.height - _previewSize) / 2)
-        .clamp(_previewMargin, bottom);
+    final double middle = ((availableSize.height - _previewSize) / 2).clamp(
+      _previewMargin,
+      bottom,
+    );
 
     return [
       Offset(left, top),
