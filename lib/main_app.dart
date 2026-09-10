@@ -1,3 +1,4 @@
+import 'package:continuous_qr_scanner/app_config.dart';
 import 'package:continuous_qr_scanner/scanner_page.dart';
 import 'package:flutter/material.dart';
 
@@ -11,7 +12,14 @@ class MainApp extends StatelessWidget {
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
       ),
-      home: const ScannerPage(),
+      home: ScannerPage(
+        initialValue: AppConfig.mockContentValue.isNotEmpty
+            ? AppConfig.mockContentValue
+            : AppConfig.mockQrValue,
+        mockContentPreviewAssetPath: AppConfig.mockContentPreviewAssetPath,
+        mockPreviewAssetPath: AppConfig.mockCameraPreviewAssetPath,
+        useMockScanner: AppConfig.useMockScanner,
+      ),
     );
   }
 }

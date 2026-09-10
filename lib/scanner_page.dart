@@ -1,10 +1,22 @@
 import 'package:continuous_qr_scanner/result_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class ScannerPage extends StatefulWidget {
-  const ScannerPage({super.key});
+  const ScannerPage({
+    super.key,
+    this.initialValue,
+    this.mockContentPreviewAssetPath,
+    this.mockPreviewAssetPath,
+    this.useMockScanner = false,
+  });
+
+  final String? initialValue;
+  final String? mockContentPreviewAssetPath;
+  final String? mockPreviewAssetPath;
+  final bool useMockScanner;
 
   @override
   State<ScannerPage> createState() => _ScannerPageState();
@@ -18,12 +30,7 @@ class _ScannerPageState extends State<ScannerPage> {
   Offset? _previewOffset;
   bool _isDraggingPreview = false;
 
-  late final MobileScannerController _scannerController =
-      MobileScannerController(
-        detectionSpeed: DetectionSpeed.normal,
-        facing: _cameraFacing,
-        torchEnabled: false,
-      );
+  MobileScannerController? _scannerController;
 
   final WebViewController _webViewController = WebViewController()
     ..setJavaScriptMode(JavaScriptMode.unrestricted);
@@ -35,24 +42,38 @@ class _ScannerPageState extends State<ScannerPage> {
   void initState() {
     super.initState();
 
-    _scannerController.addListener(_scannerListener);
+    if (!widget.useMockScanner) {
+      _scannerController = MobileScannerController(
+        detectionSpeed: DetectionSpeed.normal,
+        facing: _cameraFacing,
+        torchEnabled: false,
+      );
+      _scannerController!.addListener(_scannerListener);
+    }
+
+    _applyValue(widget.initialValue);
   }
 
   @override
   void dispose() {
-    _scannerController.removeListener(_scannerListener);
-    _scannerController.dispose();
+    _scannerController?.removeListener(_scannerListener);
+    _scannerController?.dispose();
     super.dispose();
   }
 
   void _scannerListener() {
-    if (_scannerController.value.error != null) {
-      print('lastError: ${_scannerController.value.error}');
+    if (_scannerController?.value.error != null) {
+      debugPrint('lastError: ${_scannerController?.value.error}');
     }
   }
 
   void _onDetect(BarcodeCapture capture) {
     final String? value = capture.barcodes.first.rawValue?.trim();
+    _applyValue(value);
+  }
+
+  void _applyValue(String? nextValue) {
+    final String? value = nextValue?.trim();
     if (value == null || value.isEmpty || value == _lastRawValue) {
       return;
     }
@@ -60,13 +81,17 @@ class _ScannerPageState extends State<ScannerPage> {
     final Uri? uri = Uri.tryParse(value);
     final bool isWebUrl =
         uri != null &&
-        (uri.hasScheme && (uri.scheme == 'http' || uri.scheme == 'https'));
+        uri.hasScheme &&
+        (uri.scheme == 'http' || uri.scheme == 'https');
 
     if (mounted) {
       setState(() {
         _lastRawValue = value;
         _isUrl = isWebUrl;
       });
+    } else {
+      _lastRawValue = value;
+      _isUrl = isWebUrl;
     }
 
     if (isWebUrl) {
@@ -116,6 +141,27 @@ class _ScannerPageState extends State<ScannerPage> {
     });
   }
 
+  Widget _buildPreview(Size availableSize) {
+    if (widget.useMockScanner) {
+      return _MockScannerPreview(
+        size: _previewSize,
+        assetPath: widget.mockPreviewAssetPath,
+        value: _lastRawValue ?? widget.initialValue ?? '',
+      );
+    }
+
+    return SizedBox.square(
+      dimension: _previewSize,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(_previewSize / 2),
+        child: MobileScanner(
+          controller: _scannerController!,
+          onDetect: _onDetect,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -132,7 +178,7 @@ class _ScannerPageState extends State<ScannerPage> {
                   _cameraFacing = CameraFacing.back;
                 }
               });
-              await _scannerController.switchCamera();
+              await _scannerController?.switchCamera();
             },
             icon: Icon(Icons.cameraswitch_rounded),
           ),
@@ -154,6 +200,8 @@ class _ScannerPageState extends State<ScannerPage> {
             children: [
               Positioned.fill(
                 child: ResultPanel(
+                  mockContentPreviewAssetPath:
+                      widget.mockContentPreviewAssetPath,
                   value: _lastRawValue,
                   isUrl: _isUrl,
                   webViewController: _webViewController,
@@ -189,21 +237,73 @@ class _ScannerPageState extends State<ScannerPage> {
                       );
                     });
                   },
-                  child: SizedBox.square(
-                    dimension: _previewSize,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(_previewSize / 2),
-                      child: MobileScanner(
-                        controller: _scannerController,
-                        onDetect: _onDetect,
-                      ),
-                    ),
-                  ),
+                  child: _buildPreview(availableSize),
                 ),
               ),
             ],
           );
         },
+      ),
+    );
+  }
+}
+
+class _MockScannerPreview extends StatelessWidget {
+  const _MockScannerPreview({
+    required this.size,
+    required this.value,
+    this.assetPath,
+  });
+
+  final double size;
+  final String value;
+  final String? assetPath;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.square(
+      dimension: size,
+      child: ClipOval(child: _buildPreviewContent()),
+    );
+  }
+
+  Widget _buildPreviewContent() {
+    final String normalizedAssetPath = assetPath?.trim() ?? '';
+    if (normalizedAssetPath.isNotEmpty) {
+      return Image.asset(
+        normalizedAssetPath,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) {
+          return _buildQrPreview();
+        },
+      );
+    }
+
+    return _buildQrPreview();
+  }
+
+  Widget _buildQrPreview() {
+    return Container(
+      color: Colors.white,
+      padding: const EdgeInsets.all(10),
+      child: FittedBox(
+        fit: BoxFit.contain,
+        child: SizedBox.square(
+          dimension: size,
+          child: QrImageView(
+            data: value,
+            version: QrVersions.auto,
+            backgroundColor: Colors.white,
+            eyeStyle: const QrEyeStyle(
+              eyeShape: QrEyeShape.square,
+              color: Colors.black,
+            ),
+            dataModuleStyle: const QrDataModuleStyle(
+              dataModuleShape: QrDataModuleShape.square,
+              color: Colors.black,
+            ),
+          ),
+        ),
       ),
     );
   }

@@ -3,35 +3,53 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 class ResultPanel extends StatelessWidget {
   const ResultPanel({
+    super.key,
+    this.mockContentPreviewAssetPath,
     required this.value,
     required this.isUrl,
     required this.webViewController,
   });
 
+  final String? mockContentPreviewAssetPath;
   final String? value;
   final bool isUrl;
   final WebViewController webViewController;
 
   @override
   Widget build(BuildContext context) {
+    final String normalizedMockPreviewPath =
+        mockContentPreviewAssetPath?.trim() ?? '';
+
     return ConstrainedBox(
       constraints: BoxConstraints.expand(),
-      child: value == null
-          ? const Center(
-              child: Padding(
-                padding: EdgeInsets.all(16),
-                child: Text(
-                  'Waiting for QR code...',
-                  style: TextStyle(color: Colors.white70, fontSize: 16),
-                ),
-              ),
+      child: normalizedMockPreviewPath.isNotEmpty
+          ? Image.asset(
+              normalizedMockPreviewPath,
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) {
+                return _buildDefaultContent();
+              },
             )
-          : isUrl
-          ? WebViewWidget(controller: webViewController)
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(8.0),
-              child: SelectableText(value!),
-            ),
+          : _buildDefaultContent(),
     );
+  }
+
+  Widget _buildDefaultContent() {
+    return value == null
+        ? const Center(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text(
+                'Waiting for QR code...',
+                style: TextStyle(color: Colors.white70, fontSize: 16),
+              ),
+            ),
+          )
+        : isUrl
+        ? WebViewWidget(controller: webViewController)
+        : SingleChildScrollView(
+            padding: const EdgeInsets.all(8.0),
+            child: SelectableText(value!),
+          );
   }
 }

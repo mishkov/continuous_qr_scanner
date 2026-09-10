@@ -20,6 +20,27 @@
       "request": "launch",
       "type": "dart",
       "flutterMode": "release"
+    },
+    {
+      "name": "AppStore (qr with link)",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define=USE_MOCK_SCANNER=true",
+        "--dart-define=MOCK_CONTENT_VALUE=https://www.orimi.com/pdf-test.pdf",
+        "--dart-define=MOCK_CAMERA_PREVIEW_ASSET_PATH=assets/app_store/mock_camera_preview_with_pdf.jpg",
+        "--dart-define=MOCK_CONTENT_PREVIEW_ASSET_PATH=assets/app_store/mock_content_preview_with_pdf.png"
+      ]
+    },
+    {
+      "name": "AppStore (qr with text)",
+      "request": "launch",
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define=USE_MOCK_SCANNER=true",
+        "--dart-define=MOCK_CONTENT_VALUE=This qr code contains even more text to test the ability to scan difficult qr codes",
+        "--dart-define=MOCK_CAMERA_PREVIEW_ASSET_PATH=assets/app_store/mock_camera_preview_with_text.jpg",
+      ]
     }
   ]
 }

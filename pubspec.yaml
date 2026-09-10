@@ -10,6 +10,7 @@ dependencies:
   flutter:
     sdk: flutter
   mobile_scanner: ^7.1.2
+  qr_flutter: ^4.1.0
   webview_flutter: ^4.13.0
 
 dev_dependencies:
@@ -20,6 +21,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/
+    - assets/app_store/
 
 flutter_launcher_icons:
   android: true
