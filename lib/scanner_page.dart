@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:continuous_qr_scanner/copyable_value_badge.dart';
 import 'package:continuous_qr_scanner/result_panel.dart';
 import 'package:continuous_qr_scanner/scan_signal.dart';
 import 'package:flutter/material.dart';
@@ -313,10 +314,25 @@ class _ScannerPageState extends State<ScannerPage> {
 
   @override
   Widget build(BuildContext context) {
+    final String? scannedValue = _lastRawValue;
+
     return Scaffold(
       appBar: AppBar(
         centerTitle: false,
         title: Text(_isUrl ? 'Web preview' : 'Scanned content'),
+        bottom: scannedValue == null
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(48),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: CopyableValueBadge(
+                    value: scannedValue,
+                    copiedMessage: _isUrl ? 'Link copied' : 'Text copied',
+                    copyTooltip: _isUrl ? 'Copy link' : 'Copy text',
+                  ),
+                ),
+              ),
         actions: [
           IconButton(
             onPressed: () async {
