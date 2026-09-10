@@ -1,7 +1,13 @@
+import 'dart:async';
+
+import 'package:audioplayers/audioplayers.dart';
 import 'package:continuous_qr_scanner/result_panel.dart';
+import 'package:continuous_qr_scanner/scan_signal.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class ScannerPage extends StatefulWidget {
@@ -25,10 +31,18 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> {
   static const double _previewSize = 100;
   static const double _previewMargin = 20;
+  static const String _scanSignalPreferenceKey = 'scan_signal';
+  static const String _scanSoundAssetPath = 'audio/scan_beep.wav';
 
   var _cameraFacing = CameraFacing.front;
   Offset? _previewOffset;
   bool _isDraggingPreview = false;
+
+  final AudioPlayer _audioPlayer = AudioPlayer();
+  final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
+  late final Future<bool> _audioReady;
+  late final Future<void> _scanSignalReady;
+  ScanSignal _scanSignal = ScanSignal.none;
 
   MobileScannerController? _scannerController;
 
@@ -41,6 +55,9 @@ class _ScannerPageState extends State<ScannerPage> {
   @override
   void initState() {
     super.initState();
+
+    _audioReady = _prepareAudio();
+    _scanSignalReady = _loadScanSignal();
 
     if (!widget.useMockScanner) {
       _scannerController = MobileScannerController(
@@ -58,7 +75,131 @@ class _ScannerPageState extends State<ScannerPage> {
   void dispose() {
     _scannerController?.removeListener(_scannerListener);
     _scannerController?.dispose();
+    unawaited(_audioPlayer.dispose());
     super.dispose();
+  }
+
+  Future<bool> _prepareAudio() async {
+    try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.stop);
+      await _audioPlayer.setSource(AssetSource(_scanSoundAssetPath));
+      return true;
+    } catch (error) {
+      debugPrint('Could not prepare scan sound: $error');
+      return false;
+    }
+  }
+
+  Future<void> _loadScanSignal() async {
+    try {
+      final String? storedValue = await _preferences.getString(
+        _scanSignalPreferenceKey,
+      );
+      final ScanSignal signal = ScanSignal.fromStoredValue(storedValue);
+      if (mounted && signal != _scanSignal) {
+        setState(() {
+          _scanSignal = signal;
+        });
+      }
+    } catch (error) {
+      debugPrint('Could not load scan signal setting: $error');
+    }
+  }
+
+  Future<void> _saveScanSignal(ScanSignal signal) async {
+    setState(() {
+      _scanSignal = signal;
+    });
+
+    try {
+      await _preferences.setString(_scanSignalPreferenceKey, signal.name);
+    } catch (error) {
+      debugPrint('Could not save scan signal setting: $error');
+    }
+  }
+
+  Future<void> _signalSuccessfulScan() async {
+    try {
+      await _scanSignalReady;
+      switch (_scanSignal) {
+        case ScanSignal.none:
+          return;
+        case ScanSignal.vibration:
+          await HapticFeedback.vibrate();
+          return;
+        case ScanSignal.sound:
+          if (!await _audioReady) {
+            return;
+          }
+          await _audioPlayer.stop();
+          await _audioPlayer.resume();
+          return;
+      }
+    } catch (error) {
+      debugPrint('Could not signal successful scan: $error');
+    }
+  }
+
+  Future<void> _showSettings() async {
+    await _scanSignalReady;
+    if (!mounted) {
+      return;
+    }
+
+    ScanSignal selectedSignal = _scanSignal;
+    final ScanSignal? result = await showDialog<ScanSignal>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              title: const Text('Settings'),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text('Signal when QR is scanned:'),
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<ScanSignal>(
+                    initialValue: selectedSignal,
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                    ),
+                    items: ScanSignal.values.map((signal) {
+                      return DropdownMenuItem(
+                        value: signal,
+                        child: Text(signal.label),
+                      );
+                    }).toList(),
+                    onChanged: (signal) {
+                      if (signal != null) {
+                        setDialogState(() {
+                          selectedSignal = signal;
+                        });
+                      }
+                    },
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(context).pop(selectedSignal),
+                  child: const Text('Save'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (mounted && result != null && result != _scanSignal) {
+      await _saveScanSignal(result);
+    }
   }
 
   void _scannerListener() {
@@ -68,14 +209,20 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   void _onDetect(BarcodeCapture capture) {
+    if (capture.barcodes.isEmpty) {
+      return;
+    }
+
     final String? value = capture.barcodes.first.rawValue?.trim();
-    _applyValue(value);
+    if (_applyValue(value)) {
+      unawaited(_signalSuccessfulScan());
+    }
   }
 
-  void _applyValue(String? nextValue) {
+  bool _applyValue(String? nextValue) {
     final String? value = nextValue?.trim();
     if (value == null || value.isEmpty || value == _lastRawValue) {
-      return;
+      return false;
     }
 
     final Uri? uri = Uri.tryParse(value);
@@ -97,6 +244,8 @@ class _ScannerPageState extends State<ScannerPage> {
     if (isWebUrl) {
       _webViewController.loadRequest(uri);
     }
+
+    return true;
   }
 
   Offset _clampPreviewOffset(Offset candidate, Size availableSize) {
@@ -181,6 +330,11 @@ class _ScannerPageState extends State<ScannerPage> {
               await _scannerController?.switchCamera();
             },
             icon: Icon(Icons.cameraswitch_rounded),
+          ),
+          IconButton(
+            onPressed: _showSettings,
+            tooltip: 'Settings',
+            icon: const Icon(Icons.settings_rounded),
           ),
         ],
       ),
