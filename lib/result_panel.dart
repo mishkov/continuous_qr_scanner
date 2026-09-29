@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class ResultPanel extends StatelessWidget {
@@ -27,6 +30,14 @@ class ResultPanel extends StatelessWidget {
               normalizedMockPreviewPath,
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
+                unawaited(
+                  Sentry.captureException(
+                    error,
+                    stackTrace: stackTrace,
+                    withScope: (scope) =>
+                        scope.setTag('operation', 'load_content_preview_asset'),
+                  ),
+                );
                 return _buildDefaultContent();
               },
             )
