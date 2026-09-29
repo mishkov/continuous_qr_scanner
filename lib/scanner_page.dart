@@ -382,6 +382,13 @@ class _ScannerPageState extends State<ScannerPage> {
     return true;
   }
 
+  void _resetScan() {
+    setState(() {
+      _lastRawValue = null;
+      _isUrl = false;
+    });
+  }
+
   Offset _clampPreviewOffset(Offset candidate, Size availableSize) {
     final double maxLeft = (availableSize.width - _previewSize - _previewMargin)
         .clamp(_previewMargin, double.infinity);
@@ -467,6 +474,11 @@ class _ScannerPageState extends State<ScannerPage> {
                 ),
               ),
         actions: [
+          IconButton(
+            onPressed: _resetScan,
+            tooltip: 'Reset scan',
+            icon: const Icon(Icons.refresh_rounded),
+          ),
           IconButton(
             onPressed: () async {
               setState(() {

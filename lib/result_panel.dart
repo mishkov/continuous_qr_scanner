@@ -25,7 +25,7 @@ class ResultPanel extends StatelessWidget {
 
     return ConstrainedBox(
       constraints: BoxConstraints.expand(),
-      child: normalizedMockPreviewPath.isNotEmpty
+      child: value != null && normalizedMockPreviewPath.isNotEmpty
           ? Image.asset(
               normalizedMockPreviewPath,
               fit: BoxFit.cover,
