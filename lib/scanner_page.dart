@@ -55,6 +55,7 @@ class _ScannerPageState extends State<ScannerPage> {
   WebViewController? _webViewController;
   _PreviewAttempt? _currentPreviewAttempt;
   String? _lastScannerError;
+  String? _cameraError;
 
   String? _lastRawValue;
   bool _isUrl = false;
@@ -221,14 +222,26 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   void _scannerListener() {
-    final Object? error = _scannerController?.value.error;
+    final MobileScannerException? error = _scannerController?.value.error;
     if (error == null) {
       _lastScannerError = null;
+      if (_cameraError != null) {
+        if (mounted) {
+          setState(() => _cameraError = null);
+        } else {
+          _cameraError = null;
+        }
+      }
       return;
     }
     final String fingerprint = error.toString();
     if (fingerprint != _lastScannerError) {
       _lastScannerError = fingerprint;
+      if (mounted) {
+        setState(() => _cameraError = error.errorCode.message);
+      } else {
+        _cameraError = error.errorCode.message;
+      }
       _reportError(error, StackTrace.current, 'camera_scanner');
       debugPrint('lastError: $error');
     }
@@ -290,6 +303,9 @@ class _ScannerPageState extends State<ScannerPage> {
     }
     attempt.errors.add(message);
     _savePreviewOutcome(attempt);
+    if (mounted && identical(_currentPreviewAttempt, attempt)) {
+      setState(() {});
+    }
     _reportError(
       StateError('QR URL preview failed'),
       StackTrace.current,
@@ -375,7 +391,9 @@ class _ScannerPageState extends State<ScannerPage> {
           onSslAuthError: (error) => unawaited(_onSslAuthError(attempt, error)),
         ),
       );
-      if (attempt.interrupted) return;
+      if (attempt.interrupted || !identical(_currentPreviewAttempt, attempt)) {
+        return;
+      }
       if (mounted) {
         setState(() => _webViewController = controller);
       } else {
@@ -387,6 +405,9 @@ class _ScannerPageState extends State<ScannerPage> {
       attempt.errors.add('Could not start URL preview');
       attempt.isComplete = true;
       _savePreviewOutcome(attempt);
+      if (mounted && identical(_currentPreviewAttempt, attempt)) {
+        setState(() {});
+      }
       // Platform errors can contain the full URL, including secret query data.
       _reportError(
         StateError('QR URL preview load failed (${error.runtimeType})'),
@@ -636,6 +657,10 @@ class _ScannerPageState extends State<ScannerPage> {
                   value: _lastRawValue,
                   isUrl: _isUrl,
                   webViewController: _webViewController,
+                  errors: [
+                    ?_cameraError,
+                    if (_isUrl) ...?_currentPreviewAttempt?.errors,
+                  ],
                 ),
               ),
               AnimatedPositioned(
