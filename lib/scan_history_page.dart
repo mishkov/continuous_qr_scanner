@@ -250,6 +250,7 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
             child: TextField(
               controller: _searchController,
+              autocorrect: false,
               decoration: InputDecoration(
                 hintText: 'Search scan content',
                 prefixIcon: const Icon(Icons.search),
