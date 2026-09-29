@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:continuous_qr_scanner/copyable_value_badge.dart';
 import 'package:continuous_qr_scanner/result_panel.dart';
+import 'package:continuous_qr_scanner/scan_history_page.dart';
+import 'package:continuous_qr_scanner/scan_history_repository.dart';
 import 'package:continuous_qr_scanner/scan_signal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -49,9 +51,9 @@ class _ScannerPageState extends State<ScannerPage> {
 
   MobileScannerController? _scannerController;
 
-  late final WebViewController _webViewController;
-  late final Future<bool> _webViewReady;
-  final Set<String> _reportedPreviewFailures = <String>{};
+  final ScanHistoryRepository _historyRepository = ScanHistoryRepository();
+  WebViewController? _webViewController;
+  _PreviewAttempt? _currentPreviewAttempt;
   String? _lastScannerError;
 
   String? _lastRawValue;
@@ -63,9 +65,6 @@ class _ScannerPageState extends State<ScannerPage> {
 
     _audioReady = _prepareAudio();
     _scanSignalReady = _loadScanSignal();
-    _webViewController = WebViewController();
-    _webViewReady = _configureWebView();
-
     if (!widget.useMockScanner) {
       _scannerController = MobileScannerController(
         detectionSpeed: DetectionSpeed.normal,
@@ -75,7 +74,8 @@ class _ScannerPageState extends State<ScannerPage> {
       _scannerController!.addListener(_scannerListener);
     }
 
-    _applyValue(widget.initialValue);
+    // Startup preview fixtures are not actual camera scans.
+    _applyValue(widget.initialValue, saveToHistory: false);
   }
 
   @override
@@ -234,26 +234,12 @@ class _ScannerPageState extends State<ScannerPage> {
     }
   }
 
-  Future<bool> _configureWebView() async {
-    try {
-      await _webViewController.setJavaScriptMode(JavaScriptMode.unrestricted);
-      await _webViewController.setNavigationDelegate(
-        NavigationDelegate(
-          onWebResourceError: _onWebResourceError,
-          onHttpError: _onHttpError,
-          onSslAuthError: (error) => unawaited(_onSslAuthError(error)),
-        ),
-      );
-      return true;
-    } catch (error, stackTrace) {
-      _reportError(error, stackTrace, 'configure_qr_url_preview');
-      return false;
-    }
-  }
-
-  void _onWebResourceError(WebResourceError error) {
+  void _onWebResourceError(_PreviewAttempt attempt, WebResourceError error) {
+    if (attempt.interrupted) return;
+    if (error.isForMainFrame == true) attempt.isComplete = true;
     final Uri? resourceUri = Uri.tryParse(error.url ?? '');
     _reportPreviewFailure(
+      attempt,
       'QR URL preview resource failed: ${error.description}',
       key:
           'resource:${error.errorCode}:${error.errorType}:${error.isForMainFrame}:${resourceUri?.host}',
@@ -266,21 +252,26 @@ class _ScannerPageState extends State<ScannerPage> {
     );
   }
 
-  void _onHttpError(HttpResponseError error) {
+  void _onHttpError(_PreviewAttempt attempt, HttpResponseError error) {
+    if (attempt.interrupted) return;
     final Uri? resourceUri = error.request?.uri ?? error.response?.uri;
     final int? statusCode = error.response?.statusCode;
     _reportPreviewFailure(
-      'QR URL preview HTTP error',
+      attempt,
+      'HTTP ${statusCode ?? 'error'}',
       key: 'http:$statusCode:${resourceUri?.host}',
       tags: {'status_code': '$statusCode', 'host': resourceUri?.host ?? ''},
     );
   }
 
-  Future<void> _onSslAuthError(SslAuthError error) async {
-    _reportPreviewFailure(
-      'QR URL preview SSL authentication failed',
-      key: 'ssl',
-    );
+  Future<void> _onSslAuthError(
+    _PreviewAttempt attempt,
+    SslAuthError error,
+  ) async {
+    if (!attempt.interrupted) {
+      attempt.isComplete = true;
+      _reportPreviewFailure(attempt, 'SSL authentication failed', key: 'ssl');
+    }
     try {
       await error.cancel();
     } catch (cancelError, stackTrace) {
@@ -289,15 +280,18 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   void _reportPreviewFailure(
+    _PreviewAttempt attempt,
     String message, {
     required String key,
     Map<String, String> tags = const {},
   }) {
-    if (!_reportedPreviewFailures.add(key)) {
+    if (!attempt.reportedFailures.add(key)) {
       return;
     }
+    attempt.errors.add(message);
+    _savePreviewOutcome(attempt);
     _reportError(
-      StateError(message),
+      StateError('QR URL preview failed'),
       StackTrace.current,
       'qr_url_preview',
       tags: tags,
@@ -324,14 +318,76 @@ class _ScannerPageState extends State<ScannerPage> {
     );
   }
 
-  Future<void> _loadPreview(Uri uri) async {
-    if (!await _webViewReady) {
-      return;
-    }
+  Future<int?> _storeScan(String value, bool isUrl, DateTime scannedAt) async {
     try {
-      await _webViewController.loadRequest(uri);
+      return await _historyRepository.addScan(
+        content: value,
+        isUrl: isUrl,
+        scannedAt: scannedAt,
+      );
     } catch (error, stackTrace) {
-      // Platform errors can contain the full QR URL, including secret query data.
+      _reportError(
+        StateError('Could not save scan history (${error.runtimeType})'),
+        stackTrace,
+        'save_scan_history',
+      );
+      return null;
+    }
+  }
+
+  void _savePreviewOutcome(_PreviewAttempt attempt) {
+    final errors = List<String>.of(attempt.errors);
+    final isComplete = attempt.isComplete;
+    final wasLoaded = isComplete && errors.isEmpty;
+    attempt.pendingWrite = attempt.pendingWrite.then((_) async {
+      final id = await attempt.recordId;
+      if (id == null) return;
+      try {
+        await _historyRepository.updateOutcome(
+          id,
+          isComplete: isComplete,
+          wasLoaded: wasLoaded,
+          errors: errors,
+        );
+      } catch (error, stackTrace) {
+        _reportError(
+          StateError('Could not update scan history (${error.runtimeType})'),
+          stackTrace,
+          'update_scan_history',
+        );
+      }
+    });
+  }
+
+  Future<void> _loadPreview(Uri uri, _PreviewAttempt attempt) async {
+    try {
+      final controller = WebViewController();
+      await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
+      await controller.setNavigationDelegate(
+        NavigationDelegate(
+          onPageFinished: (_) {
+            if (attempt.interrupted) return;
+            attempt.isComplete = true;
+            _savePreviewOutcome(attempt);
+          },
+          onWebResourceError: (error) => _onWebResourceError(attempt, error),
+          onHttpError: (error) => _onHttpError(attempt, error),
+          onSslAuthError: (error) => unawaited(_onSslAuthError(attempt, error)),
+        ),
+      );
+      if (attempt.interrupted) return;
+      if (mounted) {
+        setState(() => _webViewController = controller);
+      } else {
+        _webViewController = controller;
+      }
+      await controller.loadRequest(uri);
+    } catch (error, stackTrace) {
+      if (attempt.interrupted) return;
+      attempt.errors.add('Could not start URL preview');
+      attempt.isComplete = true;
+      _savePreviewOutcome(attempt);
+      // Platform errors can contain the full URL, including secret query data.
       _reportError(
         StateError('QR URL preview load failed (${error.runtimeType})'),
         stackTrace,
@@ -352,7 +408,7 @@ class _ScannerPageState extends State<ScannerPage> {
     }
   }
 
-  bool _applyValue(String? nextValue) {
+  bool _applyValue(String? nextValue, {bool saveToHistory = true}) {
     final String? value = nextValue?.trim();
     if (value == null || value.isEmpty || value == _lastRawValue) {
       return false;
@@ -364,29 +420,79 @@ class _ScannerPageState extends State<ScannerPage> {
         uri.hasScheme &&
         (uri.scheme == 'http' || uri.scheme == 'https');
 
+    final previousAttempt = _currentPreviewAttempt;
+    if (previousAttempt != null && !previousAttempt.isComplete) {
+      previousAttempt.interrupted = true;
+      previousAttempt.errors.add('Preview interrupted by another scan');
+      previousAttempt.isComplete = true;
+      _savePreviewOutcome(previousAttempt);
+    }
+
+    final Future<int?> recordId = saveToHistory
+        ? _storeScan(value, isWebUrl, DateTime.now())
+        : Future<int?>.value(null);
+
     if (mounted) {
       setState(() {
         _lastRawValue = value;
         _isUrl = isWebUrl;
+        _webViewController = null;
       });
     } else {
       _lastRawValue = value;
       _isUrl = isWebUrl;
+      _webViewController = null;
     }
 
     if (isWebUrl) {
-      _reportedPreviewFailures.clear();
-      unawaited(_loadPreview(uri));
+      final attempt = _PreviewAttempt(recordId);
+      _currentPreviewAttempt = attempt;
+      unawaited(_loadPreview(uri, attempt));
+    } else {
+      _currentPreviewAttempt = null;
     }
 
     return true;
   }
 
   void _resetScan() {
+    final attempt = _currentPreviewAttempt;
+    if (attempt != null && !attempt.isComplete) {
+      attempt.interrupted = true;
+      attempt.errors.add('Preview interrupted by reset');
+      attempt.isComplete = true;
+      _savePreviewOutcome(attempt);
+    }
+    _currentPreviewAttempt = null;
     setState(() {
       _lastRawValue = null;
       _isUrl = false;
+      _webViewController = null;
     });
+  }
+
+  Future<void> _showHistory() async {
+    try {
+      try {
+        await _scannerController?.stop();
+      } catch (error, stackTrace) {
+        _reportError(error, stackTrace, 'pause_camera_scanner');
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => ScanHistoryPageScreen(repository: _historyRepository),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        try {
+          await _scannerController?.start();
+        } catch (error, stackTrace) {
+          _reportError(error, stackTrace, 'restart_camera_scanner');
+        }
+      }
+    }
   }
 
   Offset _clampPreviewOffset(Offset candidate, Size availableSize) {
@@ -492,10 +598,20 @@ class _ScannerPageState extends State<ScannerPage> {
             },
             icon: Icon(Icons.cameraswitch_rounded),
           ),
-          IconButton(
-            onPressed: _showSettings,
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_rounded),
+          PopupMenuButton<String>(
+            tooltip: 'More options',
+            icon: const Icon(Icons.more_vert),
+            onSelected: (option) {
+              if (option == 'settings') {
+                unawaited(_showSettings());
+              } else if (option == 'history') {
+                unawaited(_showHistory());
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'settings', child: Text('Settings')),
+              PopupMenuItem(value: 'history', child: Text('Scan history')),
+            ],
           ),
         ],
       ),
@@ -630,4 +746,15 @@ class _MockScannerPreview extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PreviewAttempt {
+  _PreviewAttempt(this.recordId);
+
+  final Future<int?> recordId;
+  final List<String> errors = [];
+  final Set<String> reportedFailures = {};
+  Future<void> pendingWrite = Future<void>.value();
+  bool isComplete = false;
+  bool interrupted = false;
 }

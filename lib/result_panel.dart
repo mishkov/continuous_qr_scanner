@@ -16,7 +16,7 @@ class ResultPanel extends StatelessWidget {
   final String? mockContentPreviewAssetPath;
   final String? value;
   final bool isUrl;
-  final WebViewController webViewController;
+  final WebViewController? webViewController;
 
   @override
   Widget build(BuildContext context) {
@@ -57,7 +57,9 @@ class ResultPanel extends StatelessWidget {
             ),
           )
         : isUrl
-        ? WebViewWidget(controller: webViewController)
+        ? webViewController == null
+              ? const Center(child: CircularProgressIndicator())
+              : WebViewWidget(controller: webViewController!)
         : SingleChildScrollView(
             padding: const EdgeInsets.all(8.0),
             child: SelectableText(value!),
