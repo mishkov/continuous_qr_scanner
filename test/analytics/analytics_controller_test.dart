@@ -23,7 +23,6 @@ void main() {
       final analytics = createAnalytics(store, service);
       expect(await analytics.setEnabled(true), isTrue);
       await analytics.track(AnalyticsEvent.appOpened);
-      await analytics.replaceService(() => service);
       expect(store.enabled, isTrue);
       expect(service.starts, 0);
       expect(service.systemStateLoads, 0);
@@ -44,7 +43,6 @@ void main() {
       await analytics.initialize();
       await analytics.track(AnalyticsEvent.scanAccepted);
       await analytics.updateSettings(scanSignal: ScanSignal.sound);
-      await analytics.replaceService(() => service);
       expect(analytics.enabled, isFalse);
       expect(analytics.isCollecting, isFalse);
       expect(service.starts, 0);
@@ -241,38 +239,6 @@ void main() {
       expect(analytics.isCollecting, isFalse);
     },
   );
-
-  test('provider replacement preserves state and user choice', () async {
-    final store = MemoryAnalyticsStore()..enabled = true;
-    final first = RecordingAnalyticsService()
-      ..systemState = {'first_provider_version': '1.0'};
-    final second = RecordingAnalyticsService()
-      ..systemState = {'second_provider_version': '2.0'};
-    final analytics = createAnalytics(store, first);
-    await analytics.initialize();
-    await analytics.updateSettings(scanSignal: ScanSignal.sound);
-    final replacement = analytics.replaceService(() => second);
-    final event = analytics.track(AnalyticsEvent.historyOpened);
-    await Future.wait([replacement, event]);
-    expect(first.stops, 1);
-    expect(second.identifier, first.identifier);
-    expect(second.states.single['scan_signal'], 'sound');
-    expect(second.systemStateLoads, 1);
-    expect(analytics.state['second_provider_version'], '2.0');
-    expect(analytics.state.containsKey('first_provider_version'), isFalse);
-    expect(second.states.single.containsKey('first_provider_version'), isFalse);
-    expect(second.events.last.$2['second_provider_version'], '2.0');
-    expect(
-      second.events.last.$2.containsKey('first_provider_version'),
-      isFalse,
-    );
-    expect(second.events.last.$1, AnalyticsEvent.historyOpened);
-    await analytics.setEnabled(false);
-    final third = RecordingAnalyticsService();
-    await analytics.replaceService(() => third);
-    expect(third.starts, 0);
-    expect(third.systemStateLoads, 0);
-  });
 
   test(
     'SDK errors do not poison later events and storage errors fail closed',

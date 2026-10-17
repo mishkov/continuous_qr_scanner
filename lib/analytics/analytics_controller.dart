@@ -19,7 +19,7 @@ class AnalyticsController extends ChangeNotifier {
        _serviceFactory = serviceFactory;
 
   final AnalyticsStore _store;
-  AnalyticsServiceFactory _serviceFactory;
+  final AnalyticsServiceFactory _serviceFactory;
   final bool isConfigured;
   AnalyticsService? _service;
   Future<void> _pending = Future.value();
@@ -157,26 +157,6 @@ class AnalyticsController extends ChangeNotifier {
     return _enqueue('capture_analytics_event', () async {
       if (enabled && generation == _generation) {
         await _service?.capture(event, {..._systemState, ...snapshot});
-      }
-    });
-  }
-
-  // TODO: For now remove this because it's not used anywhere.
-  // A future remote-config layer can choose a factory for an installed provider.
-  // Changing the provider preserves the user's analytics choice.
-  Future<void> replaceService(AnalyticsServiceFactory factory) {
-    _generation++;
-    return _enqueue('replace_analytics_service', () async {
-      try {
-        await _stopService(_service);
-        _service = null;
-        _systemState = const {};
-        _serviceFactory = factory;
-        if (_initialized && enabled && isConfigured) {
-          await _start(recordAppOpen: false);
-        }
-      } finally {
-        notifyListeners();
       }
     });
   }
