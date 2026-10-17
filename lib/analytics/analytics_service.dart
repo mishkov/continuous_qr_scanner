@@ -16,7 +16,9 @@ enum AnalyticsEvent {
   historySearchUsed('history_search_used'),
   contentCopied('content_copied'),
   historyPreviewOpened('history_preview_opened'),
-  historyExportFinished('history_export_finished');
+  historyExportFinished('history_export_finished'),
+  historyEraseInitiated('history_erase_initiated'),
+  historyEraseFinished('history_erase_finished');
 
   const AnalyticsEvent(this.name);
   final String name;

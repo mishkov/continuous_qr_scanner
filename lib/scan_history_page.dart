@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:continuous_qr_scanner/analytics/analytics_controller.dart';
 import 'package:continuous_qr_scanner/analytics/analytics_scope.dart';
 import 'package:continuous_qr_scanner/analytics/analytics_service.dart';
+import 'package:continuous_qr_scanner/error_reporting.dart';
 import 'package:continuous_qr_scanner/scan_history_csv_exporter.dart';
 import 'package:continuous_qr_scanner/scan_history_repository.dart';
 import 'package:continuous_qr_scanner/url_preview_page.dart';
@@ -30,6 +31,7 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   Object? _error;
   bool _loading = false;
   bool _exporting = false;
+  bool _erasing = false;
   bool _hasMore = true;
   int _queryGeneration = 0;
   AnalyticsController? _analytics;
@@ -99,7 +101,7 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   }
 
   Future<void> _loadNextPage() async {
-    if (_loading || !_hasMore || _error != null) return;
+    if (_loading || _erasing || !_hasMore || _error != null) return;
     final generation = _queryGeneration;
     final after = _records.isEmpty ? null : _records.last;
     setState(() => _loading = true);
@@ -152,19 +154,22 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
     }
   }
 
-  Future<void> _exportCsv(BuildContext buttonContext) async {
-    if (_exporting) return;
-    final box = buttonContext.findRenderObject() as RenderBox?;
-    final sharePosition = box == null
-        ? null
-        : box.localToGlobal(Offset.zero) & box.size;
+  Future<bool> _exportCsv(
+    BuildContext buttonContext, {
+    bool showError = true,
+  }) async {
+    if (_exporting || _erasing) return false;
     setState(() => _exporting = true);
     try {
+      final box = buttonContext.findRenderObject() as RenderBox?;
+      final sharePosition = box == null
+          ? null
+          : box.localToGlobal(Offset.zero) & box.size;
       final directory = await getTemporaryDirectory();
       final file = await ScanHistoryCsvExporter(
         widget.repository,
       ).exportToDirectory(directory);
-      if (!mounted) return;
+      if (!mounted) return false;
       final result = await SharePlus.instance.share(
         ShareParams(
           title: 'Scan history',
@@ -184,21 +189,180 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
           },
         ),
       );
-    } catch (_) {
+      return true;
+    } catch (error, stackTrace) {
+      unawaited(
+        reportHandledError(
+          StateError('Could not export scan history (${error.runtimeType})'),
+          stackTrace,
+          'export_scan_history',
+        ),
+      );
       unawaited(
         _analytics?.track(
           AnalyticsEvent.historyExportFinished,
           properties: {'outcome': 'error'},
         ),
       );
-      if (mounted) {
+      if (mounted && showError) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not export scan history')),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
+  }
+
+  Future<bool> _eraseHistory() async {
+    if (_erasing || _exporting) return false;
+    setState(() => _erasing = true);
+    try {
+      await widget.repository.eraseAll();
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.historyEraseFinished,
+          properties: {'outcome': 'success'},
+        ),
+      );
+      if (mounted) {
+        _searchController.clear();
+        _searchDebounce?.cancel();
+        setState(() {
+          // Ignore pages that started loading before the history was erased.
+          _queryGeneration++;
+          _records.clear();
+          _search = '';
+          _hasMore = false;
+          _loading = false;
+          _error = null;
+        });
+      }
+      return true;
+    } catch (error, stackTrace) {
+      unawaited(
+        reportHandledError(
+          StateError('Could not erase scan history (${error.runtimeType})'),
+          stackTrace,
+          'erase_scan_history',
+        ),
+      );
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.historyEraseFinished,
+          properties: {'outcome': 'error'},
+        ),
+      );
+      return false;
+    } finally {
+      if (mounted) setState(() => _erasing = false);
+    }
+  }
+
+  Future<void> _confirmEraseHistory() async {
+    if (_exporting || _erasing) return;
+    unawaited(_analytics?.track(AnalyticsEvent.historyEraseInitiated));
+    var busy = false;
+    String? errorMessage;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => PopScope(
+          canPop: !busy,
+          child: AlertDialog(
+            scrollable: true,
+            title: const Text('Erase entire history?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Are you sure you want to delete your entire scan history? '
+                  'This cannot be undone. Don’t forget to make a backup first.',
+                ),
+                if (busy)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 16),
+                    child: LinearProgressIndicator(),
+                  ),
+                if (errorMessage != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 16),
+                    child: Text(
+                      errorMessage!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              Builder(
+                builder: (buttonContext) => TextButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setDialogState(() {
+                            busy = true;
+                            errorMessage = null;
+                          });
+                          final exported = await _exportCsv(
+                            buttonContext,
+                            showError: false,
+                          );
+                          if (!context.mounted) return;
+                          setDialogState(() {
+                            busy = false;
+                            if (!exported) {
+                              errorMessage =
+                                  'Could not export scan history. '
+                                  'Please try again before erasing.';
+                            }
+                          });
+                        },
+                  child: const Text('Make Backup'),
+                ),
+              ),
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: Theme.of(context).colorScheme.error,
+                ),
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          busy = true;
+                          errorMessage = null;
+                        });
+                        final erased = await _eraseHistory();
+                        if (!dialogContext.mounted) return;
+                        if (erased) {
+                          Navigator.of(dialogContext).pop();
+                        } else {
+                          setDialogState(() {
+                            busy = false;
+                            errorMessage =
+                                'Could not erase scan history. '
+                                'Please try again.';
+                          });
+                        }
+                      },
+                child: const Text('Erase'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   String _formatDate(DateTime date) {
@@ -219,7 +383,13 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
       subtitle: Row(
         spacing: 4,
         children: [
-          Text(_formatDate(record.scannedAt)),
+          Flexible(
+            child: Text(
+              _formatDate(record.scannedAt),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           if (!record.isComplete)
             Container(
               decoration: BoxDecoration(
@@ -269,15 +439,26 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
         title: const Text('Scan history'),
         actions: [
           Builder(
-            builder: (buttonContext) => IconButton(
-              tooltip: 'Export CSV',
-              onPressed: _exporting ? null : () => _exportCsv(buttonContext),
-              icon: _exporting
+            builder: (buttonContext) => PopupMenuButton<String>(
+              tooltip: 'History actions',
+              enabled: !_exporting && !_erasing,
+              onSelected: (action) {
+                if (action == 'export') {
+                  unawaited(_exportCsv(buttonContext));
+                } else if (action == 'erase') {
+                  unawaited(_confirmEraseHistory());
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'export', child: Text('Export')),
+                PopupMenuItem(value: 'erase', child: Text('Erase history')),
+              ],
+              icon: _exporting || _erasing
                   ? const SizedBox.square(
                       dimension: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Icon(Icons.ios_share_rounded),
+                  : const Icon(Icons.more_vert),
             ),
           ),
         ],

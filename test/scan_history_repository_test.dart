@@ -100,4 +100,43 @@ void main() {
     expect(record.wasLoaded, false);
     expect(record.errors, ['Preview did not finish']);
   });
+
+  test('erases every page and keeps history empty after reopening', () async {
+    for (var index = 0; index < 35; index++) {
+      await history.addScan(content: 'scan $index', isUrl: false);
+    }
+    final pendingId = await history.addScan(
+      content: 'https://example.com/pending',
+      isUrl: true,
+    );
+    expect((await history.page()).hasMore, isTrue);
+
+    await history.eraseAll();
+    expect((await history.page()).records, isEmpty);
+    expect((await history.page()).hasMore, isFalse);
+    await history.close();
+    history = ScanHistoryRepository(
+      databaseFactory: databaseFactoryFfi,
+      databasePath: '${directory.path}/history.db',
+    );
+    expect((await history.page()).records, isEmpty);
+
+    // A late preview outcome must not recreate erased scans or alter new scans.
+    final newId = await history.addScan(content: 'new scan', isUrl: false);
+    expect(newId, greaterThan(pendingId));
+    await history.updateOutcome(
+      pendingId,
+      isComplete: true,
+      wasLoaded: false,
+      errors: ['late error'],
+    );
+    final record = (await history.page()).records.single;
+    expect(record.content, 'new scan');
+    expect(record.wasLoaded, isTrue);
+    expect(record.errors, isEmpty);
+
+    await history.eraseAll();
+    await history.eraseAll();
+    expect((await history.page()).records, isEmpty);
+  });
 }

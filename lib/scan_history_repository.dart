@@ -166,6 +166,11 @@ class ScanHistoryRepository {
     );
   }
 
+  Future<void> eraseAll() async {
+    final database = await _database;
+    await database.delete('scans');
+  }
+
   ScanRecord _recordFromRow(Map<String, Object?> row) {
     final errors = jsonDecode(row['errors_json']! as String) as List<dynamic>;
     return ScanRecord(
