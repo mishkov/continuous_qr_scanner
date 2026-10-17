@@ -1,6 +1,8 @@
 class AppConfig {
   const AppConfig._();
 
+  static const supportEmail = 'mishkov.dd@gmail.com';
+
   static const posthogProjectToken = String.fromEnvironment(
     'POSTHOG_PROJECT_TOKEN',
     defaultValue: 'phc_qa6tArpYT4kcaJ7RiMDzu93mpMQ36y2VhStQnF9EAKUY',

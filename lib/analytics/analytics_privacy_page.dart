@@ -94,8 +94,7 @@ class _AnalyticsPrivacyPageState extends State<AnalyticsPrivacyPage> {
           if (widget.analytics.state['user_identifier']
               case final String identifier)
             SelectableText(
-              // TODO: move mishkov.dd@gmail.com to AppConfig and ensure tihs address is centralized there.
-              'Analytics identifier: $identifier\nFor questions or deletion requests: mishkov.dd@gmail.com',
+              'Analytics identifier: $identifier\nFor questions or deletion requests: ${AppConfig.supportEmail}',
             ),
           if (AppConfig.privacyPolicyUrl.isNotEmpty)
             TextButton(
