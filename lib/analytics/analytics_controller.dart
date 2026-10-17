@@ -122,8 +122,9 @@ class AnalyticsController extends ChangeNotifier {
         }
         if (generation != _generation) return;
         _enabled = enabled;
-        // TODO: here you call _start with bool recordAppOpen = true but it this method may be called in privacy page multiple time within same app launch so we will have wrong analytics if I would like to know: "How often people open the app per week".
-        if (_initialized && enabled && isConfigured) await _start();
+        if (_initialized && enabled && isConfigured) {
+          await _start(recordAppOpen: false);
+        }
       } finally {
         notifyListeners();
       }

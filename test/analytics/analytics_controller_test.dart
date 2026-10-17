@@ -31,6 +31,7 @@ void main() {
       expect(store.identifier, isNull);
       await analytics.initialize();
       expect(service.starts, 1);
+      expect(service.events.single.$1, AnalyticsEvent.appOpened);
     },
   );
 
@@ -124,6 +125,35 @@ void main() {
       expect(second.events.single.$1, AnalyticsEvent.appOpened);
     },
   );
+
+  for (final initiallyEnabled in [false, true]) {
+    test(
+      'privacy toggles do not count as app opens when initially $initiallyEnabled',
+      () async {
+        final store = MemoryAnalyticsStore()..enabled = initiallyEnabled;
+        final service = RecordingAnalyticsService();
+        final analytics = createAnalytics(store, service);
+        await analytics.initialize();
+
+        await analytics.setEnabled(true);
+        await analytics.setEnabled(false);
+        await analytics.setEnabled(true);
+        await analytics.setEnabled(false);
+        await analytics.setEnabled(true);
+        await analytics.track(AnalyticsEvent.scanAccepted);
+
+        expect(analytics.isCollecting, isTrue);
+        expect(service.events.map((event) => event.$1), [
+          if (initiallyEnabled) AnalyticsEvent.appOpened,
+          AnalyticsEvent.scanAccepted,
+        ]);
+
+        // Returning from the background still records a real app open.
+        await analytics.track(AnalyticsEvent.appOpened);
+        expect(service.events.last.$1, AnalyticsEvent.appOpened);
+      },
+    );
+  }
 
   test(
     'snapshots state at event time and updates the latest profile settings',
