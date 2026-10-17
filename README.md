@@ -1,5 +1,12 @@
 # continuous_qr_scanner
 
+## Analytics
+
+The first-launch privacy screen offers usage analytics through PostHog, selected
+by default. Collection starts after Continue, and users can disable it there or
+later in Privacy & analytics.
+See the [analytics overview](docs/analytics.md) for configuration and what is collected.
+
 ## Sentry verification
 
 Run a debug build, open **Settings**, and tap **Verify Sentry Setup**. The

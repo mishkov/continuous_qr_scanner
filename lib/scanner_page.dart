@@ -1,6 +1,13 @@
 import 'dart:async';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_controller.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_privacy_page.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_scope.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_service.dart';
+import 'package:continuous_qr_scanner/analytics/camera_analytics.dart';
+import 'package:continuous_qr_scanner/analytics/preview_analytics.dart';
+import 'package:continuous_qr_scanner/analytics/scan_content_category.dart';
 import 'package:continuous_qr_scanner/copyable_value_badge.dart';
 import 'package:continuous_qr_scanner/result_panel.dart';
 import 'package:continuous_qr_scanner/scan_history_page.dart';
@@ -33,13 +40,15 @@ class ScannerPage extends StatefulWidget {
   State<ScannerPage> createState() => _ScannerPageState();
 }
 
-class _ScannerPageState extends State<ScannerPage> {
+class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
   static const double _previewSize = 100;
   static const double _previewMargin = 20;
   static const String _scanSignalPreferenceKey = 'scan_signal';
   static const String _scanSoundAssetPath = 'audio/scan_beep.wav';
 
   var _cameraFacing = CameraFacing.front;
+  AnalyticsController? _analytics;
+  CameraAnalytics? _cameraAnalytics;
   Offset? _previewOffset;
   bool _isDraggingPreview = false;
 
@@ -63,6 +72,7 @@ class _ScannerPageState extends State<ScannerPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _audioReady = _prepareAudio();
     _scanSignalReady = _loadScanSignal();
@@ -80,7 +90,53 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final analytics = AnalyticsScope.maybeOf(context);
+    if (!identical(_analytics, analytics)) {
+      _cameraAnalytics?.end('disposed');
+      _analytics = analytics;
+      _cameraAnalytics = CameraAnalytics(analytics);
+    }
+    if (ModalRoute.of(context)?.isCurrent == true) _startCameraSession();
+  }
+
+  void _startCameraSession() {
+    if (widget.useMockScanner) return;
+    _cameraAnalytics?.start(
+      _cameraFacing.name,
+      alreadyRunning: _scannerController?.value.isRunning ?? false,
+    );
+    _recordCameraReady();
+  }
+
+  void _recordCameraReady() =>
+      _cameraAnalytics?.ready(_scannerController?.value.isRunning ?? false);
+
+  void _endCameraSession(String reason) => _cameraAnalytics?.end(reason);
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      _endCameraSession('background');
+      _currentPreviewAttempt?.analytics?.finish(
+        'interrupted',
+        reason: 'background',
+      );
+    } else if (state == AppLifecycleState.resumed &&
+        ModalRoute.of(context)?.isCurrent == true) {
+      _startCameraSession();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _endCameraSession('disposed');
+    _currentPreviewAttempt?.analytics?.finish(
+      'interrupted',
+      reason: 'disposed',
+    );
     _scannerController?.removeListener(_scannerListener);
     _scannerController?.dispose();
     unawaited(_audioPlayer.dispose());
@@ -117,13 +173,18 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _saveScanSignal(ScanSignal signal) async {
+    final previousSignal = _scanSignal;
     setState(() {
       _scanSignal = signal;
     });
 
     try {
+      // TODO: moving signal settings to separate class/utility.
       await _preferences.setString(_scanSignalPreferenceKey, signal.name);
+      await _analytics?.updateSettings(scanSignal: signal);
+      unawaited(_analytics?.track(AnalyticsEvent.settingsChanged));
     } catch (error, stackTrace) {
+      if (mounted) setState(() => _scanSignal = previousSignal);
       _reportError(error, stackTrace, 'save_scan_signal');
       debugPrint('Could not save scan signal setting: $error');
     }
@@ -222,6 +283,7 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   void _scannerListener() {
+    _recordCameraReady();
     final MobileScannerException? error = _scannerController?.value.error;
     if (error == null) {
       _lastScannerError = null;
@@ -236,6 +298,17 @@ class _ScannerPageState extends State<ScannerPage> {
     }
     final String fingerprint = error.toString();
     if (fingerprint != _lastScannerError) {
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.cameraError,
+          properties: {
+            'error_kind':
+                error.errorCode == MobileScannerErrorCode.permissionDenied
+                ? 'permission'
+                : 'camera',
+          },
+        ),
+      );
       _lastScannerError = fingerprint;
       if (mounted) {
         setState(() => _cameraError = error.errorCode.message);
@@ -249,7 +322,12 @@ class _ScannerPageState extends State<ScannerPage> {
 
   void _onWebResourceError(_PreviewAttempt attempt, WebResourceError error) {
     if (attempt.interrupted) return;
-    if (error.isForMainFrame == true) attempt.isComplete = true;
+    if (error.isForMainFrame == true) {
+      attempt.isComplete = true;
+      attempt.analytics?.finish('error', errorKind: 'network');
+    } else {
+      attempt.analytics?.resourceError('resource');
+    }
     final Uri? resourceUri = Uri.tryParse(error.url ?? '');
     _reportPreviewFailure(
       attempt,
@@ -269,6 +347,15 @@ class _ScannerPageState extends State<ScannerPage> {
     if (attempt.interrupted) return;
     final Uri? resourceUri = error.request?.uri ?? error.response?.uri;
     final int? statusCode = error.response?.statusCode;
+    if (resourceUri != null && resourceUri == attempt.mainDocument) {
+      attempt.analytics?.finish(
+        'error',
+        errorKind: 'http',
+        httpStatus: statusCode,
+      );
+    } else {
+      attempt.analytics?.resourceError('http', httpStatus: statusCode);
+    }
     _reportPreviewFailure(
       attempt,
       'HTTP ${statusCode ?? 'error'}',
@@ -283,6 +370,7 @@ class _ScannerPageState extends State<ScannerPage> {
   ) async {
     if (!attempt.interrupted) {
       attempt.isComplete = true;
+      attempt.analytics?.finish('error', errorKind: 'ssl');
       _reportPreviewFailure(attempt, 'SSL authentication failed', key: 'ssl');
     }
     try {
@@ -381,8 +469,10 @@ class _ScannerPageState extends State<ScannerPage> {
       await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
       await controller.setNavigationDelegate(
         NavigationDelegate(
+          onPageStarted: (url) => attempt.mainDocument = Uri.tryParse(url),
           onPageFinished: (_) {
             if (attempt.interrupted) return;
+            attempt.analytics?.finish('success');
             attempt.isComplete = true;
             _savePreviewOutcome(attempt);
           },
@@ -403,6 +493,7 @@ class _ScannerPageState extends State<ScannerPage> {
     } catch (error, stackTrace) {
       if (attempt.interrupted) return;
       attempt.errors.add('Could not start URL preview');
+      attempt.analytics?.finish('error', errorKind: 'initialization');
       attempt.isComplete = true;
       _savePreviewOutcome(attempt);
       if (mounted && identical(_currentPreviewAttempt, attempt)) {
@@ -425,6 +516,7 @@ class _ScannerPageState extends State<ScannerPage> {
 
     final String? value = capture.barcodes.first.rawValue?.trim();
     if (_applyValue(value)) {
+      _cameraAnalytics?.acceptedScan();
       unawaited(_signalSuccessfulScan());
     }
   }
@@ -443,6 +535,7 @@ class _ScannerPageState extends State<ScannerPage> {
 
     final previousAttempt = _currentPreviewAttempt;
     if (previousAttempt != null && !previousAttempt.isComplete) {
+      previousAttempt.analytics?.finish('interrupted', reason: 'new_scan');
       previousAttempt.interrupted = true;
       previousAttempt.errors.add('Preview interrupted by another scan');
       previousAttempt.isComplete = true;
@@ -466,19 +559,47 @@ class _ScannerPageState extends State<ScannerPage> {
     }
 
     if (isWebUrl) {
-      final attempt = _PreviewAttempt(recordId);
+      final attempt = _PreviewAttempt(
+        recordId,
+        saveToHistory ? PreviewAnalytics(_analytics, source: 'scanner') : null,
+      );
       _currentPreviewAttempt = attempt;
+      if (saveToHistory) {
+        unawaited(
+          _analytics?.track(
+            AnalyticsEvent.scanAccepted,
+            properties: {
+              'content_category': classifyScanContent(value).name,
+              'source': 'scanner',
+              'attempt_id': attempt.analytics!.id,
+            },
+          ),
+        );
+      }
       unawaited(_loadPreview(uri, attempt));
     } else {
       _currentPreviewAttempt = null;
+      if (saveToHistory) {
+        unawaited(
+          _analytics?.track(
+            AnalyticsEvent.scanAccepted,
+            properties: {
+              'content_category': classifyScanContent(value).name,
+              'source': 'scanner',
+            },
+          ),
+        );
+      }
     }
 
     return true;
   }
 
   void _resetScan() {
+    unawaited(_analytics?.track(AnalyticsEvent.scanReset));
     final attempt = _currentPreviewAttempt;
     if (attempt != null && !attempt.isComplete) {
+      attempt.analytics?.finish('interrupted', reason: 'reset');
       attempt.interrupted = true;
       attempt.errors.add('Preview interrupted by reset');
       attempt.isComplete = true;
@@ -493,6 +614,8 @@ class _ScannerPageState extends State<ScannerPage> {
   }
 
   Future<void> _showHistory() async {
+    _endCameraSession('history');
+    _currentPreviewAttempt?.analytics?.finish('interrupted', reason: 'history');
     try {
       try {
         await _scannerController?.stop();
@@ -507,6 +630,36 @@ class _ScannerPageState extends State<ScannerPage> {
       );
     } finally {
       if (mounted) {
+        try {
+          _startCameraSession();
+          await _scannerController?.start();
+        } catch (error, stackTrace) {
+          _reportError(error, stackTrace, 'restart_camera_scanner');
+        }
+      }
+    }
+  }
+
+  Future<void> _showPrivacy() async {
+    final analytics = _analytics;
+    if (analytics == null) return;
+    _endCameraSession('privacy');
+    _currentPreviewAttempt?.analytics?.finish('interrupted', reason: 'privacy');
+    try {
+      try {
+        await _scannerController?.stop();
+      } catch (error, stackTrace) {
+        _reportError(error, stackTrace, 'pause_camera_scanner');
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => AnalyticsPrivacyPage(analytics: analytics),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        _startCameraSession();
         try {
           await _scannerController?.start();
         } catch (error, stackTrace) {
@@ -594,6 +747,12 @@ class _ScannerPageState extends State<ScannerPage> {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                   child: CopyableValueBadge(
+                    onCopied: () => unawaited(
+                      _analytics?.track(
+                        AnalyticsEvent.contentCopied,
+                        properties: {'source': 'scanner'},
+                      ),
+                    ),
                     value: scannedValue,
                     copiedMessage: _isUrl ? 'Link copied' : 'Text copied',
                     copyTooltip: _isUrl ? 'Copy link' : 'Copy text',
@@ -608,14 +767,32 @@ class _ScannerPageState extends State<ScannerPage> {
           ),
           IconButton(
             onPressed: () async {
-              setState(() {
-                if (_cameraFacing == CameraFacing.back) {
-                  _cameraFacing = CameraFacing.front;
-                } else {
-                  _cameraFacing = CameraFacing.back;
-                }
-              });
-              await _scannerController?.switchCamera();
+              _endCameraSession('camera_switch');
+              try {
+                await _scannerController?.switchCamera();
+                if (!mounted) return;
+                setState(
+                  () => _cameraFacing =
+                      _scannerController?.value.cameraDirection ??
+                      (_cameraFacing == CameraFacing.back
+                          ? CameraFacing.front
+                          : CameraFacing.back),
+                );
+                await _analytics?.updateSettings(
+                  cameraFacing: _cameraFacing.name,
+                );
+                unawaited(_analytics?.track(AnalyticsEvent.cameraSwitched));
+              } catch (error, stackTrace) {
+                _reportError(error, stackTrace, 'switch_camera');
+                unawaited(
+                  _analytics?.track(
+                    AnalyticsEvent.cameraError,
+                    properties: {'error_kind': 'camera'},
+                  ),
+                );
+              } finally {
+                _startCameraSession();
+              }
             },
             icon: Icon(Icons.cameraswitch_rounded),
           ),
@@ -627,11 +804,17 @@ class _ScannerPageState extends State<ScannerPage> {
                 unawaited(_showSettings());
               } else if (option == 'history') {
                 unawaited(_showHistory());
+              } else if (option == 'privacy') {
+                unawaited(_showPrivacy());
               }
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'settings', child: Text('Settings')),
               PopupMenuItem(value: 'history', child: Text('Scan history')),
+              PopupMenuItem(
+                value: 'privacy',
+                child: Text('Privacy & analytics'),
+              ),
             ],
           ),
         ],
@@ -685,6 +868,7 @@ class _ScannerPageState extends State<ScannerPage> {
                     });
                   },
                   onPanEnd: (_) {
+                    unawaited(_analytics?.track(AnalyticsEvent.previewMoved));
                     setState(() {
                       _isDraggingPreview = false;
                       _previewOffset = _nearestPreviewAnchor(
@@ -774,9 +958,11 @@ class _MockScannerPreview extends StatelessWidget {
 }
 
 class _PreviewAttempt {
-  _PreviewAttempt(this.recordId);
+  _PreviewAttempt(this.recordId, this.analytics);
 
   final Future<int?> recordId;
+  final PreviewAnalytics? analytics;
+  Uri? mainDocument;
   final List<String> errors = [];
   final Set<String> reportedFailures = {};
   Future<void> pendingWrite = Future<void>.value();

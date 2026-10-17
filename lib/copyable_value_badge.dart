@@ -7,6 +7,7 @@ class CopyableValueBadge extends StatelessWidget {
     required this.value,
     required this.copiedMessage,
     required this.copyTooltip,
+    this.onCopied,
   });
 
   static const rowKey = Key('copyable_value_badge_row');
@@ -16,9 +17,11 @@ class CopyableValueBadge extends StatelessWidget {
   final String value;
   final String copiedMessage;
   final String copyTooltip;
+  final VoidCallback? onCopied;
 
   Future<void> _copy(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: value));
+    onCopied?.call();
     if (!context.mounted) {
       return;
     }

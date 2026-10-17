@@ -7,19 +7,28 @@
     {
       "name": "continuous_qr_scanner",
       "request": "launch",
-      "type": "dart"
+      "type": "dart",
+      "toolArgs": [
+        "--dart-define=ANALYTICS_ENABLED=true"
+      ]
     },
     {
       "name": "continuous_qr_scanner (profile mode)",
       "request": "launch",
       "type": "dart",
-      "flutterMode": "profile"
+      "flutterMode": "profile",
+      "toolArgs": [
+        "--dart-define=ANALYTICS_ENABLED=true"
+      ]
     },
     {
       "name": "continuous_qr_scanner (release mode)",
       "request": "launch",
       "type": "dart",
-      "flutterMode": "release"
+      "flutterMode": "release",
+      "toolArgs": [
+        "--dart-define=ANALYTICS_ENABLED=true"
+      ]
     },
     {
       "name": "AppStore (qr with link)",

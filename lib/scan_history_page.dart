@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:continuous_qr_scanner/analytics/analytics_controller.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_scope.dart';
+import 'package:continuous_qr_scanner/analytics/analytics_service.dart';
 import 'package:continuous_qr_scanner/scan_history_csv_exporter.dart';
 import 'package:continuous_qr_scanner/scan_history_repository.dart';
 import 'package:continuous_qr_scanner/url_preview_page.dart';
@@ -29,6 +32,19 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   bool _exporting = false;
   bool _hasMore = true;
   int _queryGeneration = 0;
+  AnalyticsController? _analytics;
+  bool _recordedOpen = false;
+
+  // TODO: Just qeustion: why we are overriding didChangeDependencies? Can't we just track the event in initState?
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _analytics = AnalyticsScope.maybeOf(context);
+    if (!_recordedOpen) {
+      _recordedOpen = true;
+      unawaited(_analytics?.track(AnalyticsEvent.historyOpened));
+    }
+  }
 
   @override
   void initState() {
@@ -67,6 +83,9 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
     _searchDebounce = Timer(const Duration(milliseconds: 250), () {
       final search = _searchController.text.trim();
       if (search == _search) return;
+      if (search.isNotEmpty) {
+        unawaited(_analytics?.track(AnalyticsEvent.historySearchUsed));
+      }
       setState(() {
         _search = search;
         _records.clear();
@@ -113,12 +132,19 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   Future<void> _onItemAction(String action, ScanRecord record) async {
     if (action == 'copy') {
       await Clipboard.setData(ClipboardData(text: record.content));
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.contentCopied,
+          properties: {'source': 'history'},
+        ),
+      );
       if (mounted) {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(const SnackBar(content: Text('Copied to clipboard')));
       }
     } else if (action == 'preview' && record.isUrl) {
+      unawaited(_analytics?.track(AnalyticsEvent.historyPreviewOpened));
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => UrlPreviewPage(url: record.content),
@@ -140,14 +166,32 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
         widget.repository,
       ).exportToDirectory(directory);
       if (!mounted) return;
-      await SharePlus.instance.share(
+      final result = await SharePlus.instance.share(
         ShareParams(
           title: 'Scan history',
           files: [XFile(file.path, mimeType: 'text/csv')],
           sharePositionOrigin: sharePosition,
         ),
       );
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.historyExportFinished,
+          properties: {
+            'outcome': switch (result.status) {
+              ShareResultStatus.success => 'success',
+              ShareResultStatus.dismissed => 'dismissed',
+              ShareResultStatus.unavailable => 'unavailable',
+            },
+          },
+        ),
+      );
     } catch (_) {
+      unawaited(
+        _analytics?.track(
+          AnalyticsEvent.historyExportFinished,
+          properties: {'outcome': 'error'},
+        ),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Could not export scan history')),
@@ -166,11 +210,6 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   }
 
   Widget _buildRecord(ScanRecord record) {
-    final status = !record.isComplete
-        ? 'Loading'
-        : record.wasLoaded
-        ? 'Loaded successfully'
-        : 'Failed to load';
     final errorText = record.errors.join(', ');
 
     return ListTile(
