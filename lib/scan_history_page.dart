@@ -35,7 +35,6 @@ class _ScanHistoryPageScreenState extends State<ScanHistoryPageScreen> {
   AnalyticsController? _analytics;
   bool _recordedOpen = false;
 
-  // TODO: Just qeustion: why we are overriding didChangeDependencies? Can't we just track the event in initState?
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();

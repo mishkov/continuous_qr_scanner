@@ -29,7 +29,6 @@ class _UrlPreviewPageState extends State<UrlPreviewPage>
     _controller = WebViewController();
   }
 
-  // TODO: just question: can we do this initStae?
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
