@@ -5,14 +5,16 @@ import 'package:continuous_qr_scanner/analytics/analytics_scope.dart';
 import 'package:continuous_qr_scanner/analytics/analytics_service.dart';
 import 'package:continuous_qr_scanner/app_config.dart';
 import 'package:continuous_qr_scanner/privacy_onboarding.dart';
+import 'package:continuous_qr_scanner/scan_settings_store.dart';
 import 'package:continuous_qr_scanner/scanner_page.dart';
 import 'package:flutter/material.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 class MainApp extends StatefulWidget {
-  const MainApp({super.key, this.analytics});
+  const MainApp({super.key, this.analytics, required this.settingsStore});
 
   final AnalyticsController? analytics;
+  final ScanSettingsStore settingsStore;
 
   @override
   State<MainApp> createState() => _MainAppState();
@@ -66,6 +68,7 @@ class _MainAppState extends State<MainApp> with WidgetsBindingObserver {
   }
 
   Widget _buildScanner(BuildContext context) => ScannerPage(
+    settingsStore: widget.settingsStore,
     initialValue: AppConfig.mockContentValue.isNotEmpty
         ? AppConfig.mockContentValue
         : AppConfig.mockQrValue,

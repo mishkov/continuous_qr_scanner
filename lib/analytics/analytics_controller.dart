@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../error_reporting.dart';
+import '../scan_settings_store.dart';
 import '../scan_signal.dart';
 import 'analytics_service.dart';
 import 'analytics_store.dart';
@@ -13,12 +14,15 @@ typedef AnalyticsServiceFactory = AnalyticsService Function();
 class AnalyticsController extends ChangeNotifier {
   AnalyticsController({
     required AnalyticsStore store,
+    required ScanSettingsStore settingsStore,
     required AnalyticsServiceFactory serviceFactory,
     this.isConfigured = true,
   }) : _store = store,
+       _settingsStore = settingsStore,
        _serviceFactory = serviceFactory;
 
   final AnalyticsStore _store;
+  final ScanSettingsStore _settingsStore;
   final AnalyticsServiceFactory _serviceFactory;
   final bool isConfigured;
   AnalyticsService? _service;
@@ -41,9 +45,7 @@ class AnalyticsController extends ChangeNotifier {
 
   Future<void> initialize() => _enqueue('initialize_analytics', () async {
     _initialized = true;
-    _state['scan_signal'] = ScanSignal.fromStoredValue(
-      await _store.readScanSignal(),
-    ).name;
+    _state['scan_signal'] = (await _settingsStore.readScanSignal()).name;
     _enabled = await _store.readEnabled() ?? false;
     if (enabled && isConfigured) await _start();
     notifyListeners();

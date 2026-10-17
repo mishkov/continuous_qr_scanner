@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:continuous_qr_scanner/analytics/analytics_controller.dart';
 import 'package:continuous_qr_scanner/analytics/analytics_service.dart';
 import 'package:continuous_qr_scanner/analytics/analytics_store.dart';
+import 'package:continuous_qr_scanner/scan_settings_store.dart';
+import 'package:continuous_qr_scanner/scan_signal.dart';
 
 class MemoryAnalyticsStore implements AnalyticsStore {
   bool? enabled;
   String? identifier;
-  String? signal;
   bool failWrites = false;
   bool failReads = false;
   bool failIdentifierWrites = false;
@@ -33,9 +34,22 @@ class MemoryAnalyticsStore implements AnalyticsStore {
     }
     identifier = value;
   }
+}
+
+class MemoryScanSettingsStore implements ScanSettingsStore {
+  ScanSignal signal = ScanSignal.none;
+  bool failReads = false;
 
   @override
-  Future<String?> readScanSignal() async => signal;
+  Future<ScanSignal> readScanSignal() async {
+    if (failReads) throw StateError('Unavailable settings storage');
+    return signal;
+  }
+
+  @override
+  Future<void> writeScanSignal(ScanSignal signal) async {
+    this.signal = signal;
+  }
 }
 
 class RecordingAnalyticsService implements AnalyticsService {
@@ -96,8 +110,10 @@ AnalyticsController createAnalytics(
   MemoryAnalyticsStore store,
   RecordingAnalyticsService service, {
   bool configured = true,
+  ScanSettingsStore? settingsStore,
 }) => AnalyticsController(
   store: store,
+  settingsStore: settingsStore ?? MemoryScanSettingsStore(),
   serviceFactory: () => service,
   isConfigured: configured,
 );

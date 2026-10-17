@@ -12,25 +12,27 @@ import 'package:continuous_qr_scanner/copyable_value_badge.dart';
 import 'package:continuous_qr_scanner/result_panel.dart';
 import 'package:continuous_qr_scanner/scan_history_page.dart';
 import 'package:continuous_qr_scanner/scan_history_repository.dart';
+import 'package:continuous_qr_scanner/scan_settings_store.dart';
 import 'package:continuous_qr_scanner/scan_signal.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 class ScannerPage extends StatefulWidget {
   const ScannerPage({
     super.key,
+    required this.settingsStore,
     this.initialValue,
     this.mockContentPreviewAssetPath,
     this.mockPreviewAssetPath,
     this.useMockScanner = false,
   });
 
+  final ScanSettingsStore settingsStore;
   final String? initialValue;
   final String? mockContentPreviewAssetPath;
   final String? mockPreviewAssetPath;
@@ -43,7 +45,6 @@ class ScannerPage extends StatefulWidget {
 class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
   static const double _previewSize = 100;
   static const double _previewMargin = 20;
-  static const String _scanSignalPreferenceKey = 'scan_signal';
   static const String _scanSoundAssetPath = 'audio/scan_beep.wav';
 
   var _cameraFacing = CameraFacing.front;
@@ -53,7 +54,6 @@ class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
   bool _isDraggingPreview = false;
 
   final AudioPlayer _audioPlayer = AudioPlayer();
-  final SharedPreferencesAsync _preferences = SharedPreferencesAsync();
   late final Future<bool> _audioReady;
   late final Future<void> _scanSignalReady;
   ScanSignal _scanSignal = ScanSignal.none;
@@ -157,10 +157,7 @@ class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
 
   Future<void> _loadScanSignal() async {
     try {
-      final String? storedValue = await _preferences.getString(
-        _scanSignalPreferenceKey,
-      );
-      final ScanSignal signal = ScanSignal.fromStoredValue(storedValue);
+      final ScanSignal signal = await widget.settingsStore.readScanSignal();
       if (mounted && signal != _scanSignal) {
         setState(() {
           _scanSignal = signal;
@@ -179,8 +176,7 @@ class _ScannerPageState extends State<ScannerPage> with WidgetsBindingObserver {
     });
 
     try {
-      // TODO: moving signal settings to separate class/utility.
-      await _preferences.setString(_scanSignalPreferenceKey, signal.name);
+      await widget.settingsStore.writeScanSignal(signal);
       await _analytics?.updateSettings(scanSignal: signal);
       unawaited(_analytics?.track(AnalyticsEvent.settingsChanged));
     } catch (error, stackTrace) {

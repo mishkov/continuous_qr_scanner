@@ -4,6 +4,7 @@ import 'package:continuous_qr_scanner/analytics/analytics_store.dart';
 import 'package:continuous_qr_scanner/analytics/posthog_analytics_service.dart';
 import 'package:continuous_qr_scanner/app_config.dart';
 import 'package:continuous_qr_scanner/main_app.dart';
+import 'package:continuous_qr_scanner/scan_settings_store.dart';
 import 'package:flutter/material.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
@@ -18,8 +19,10 @@ Future<void> main() async {
 
 Future<void> _startApp() async {
   WidgetsFlutterBinding.ensureInitialized();
+  final settingsStore = PreferencesScanSettingsStore();
   final analytics = AnalyticsController(
     store: PreferencesAnalyticsStore(),
+    settingsStore: settingsStore,
     serviceFactory: () => AppConfig.analyticsConfigured
         ? PostHogAnalyticsService(
             projectToken: AppConfig.posthogProjectToken,
@@ -28,5 +31,5 @@ Future<void> _startApp() async {
         : const NoopAnalyticsService(),
     isConfigured: AppConfig.analyticsConfigured,
   );
-  runApp(MainApp(analytics: analytics));
+  runApp(MainApp(analytics: analytics, settingsStore: settingsStore));
 }

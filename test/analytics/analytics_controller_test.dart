@@ -105,24 +105,55 @@ void main() {
   test(
     'refreshes custom launch state and preserves installation identity',
     () async {
-      final store = MemoryAnalyticsStore()
-        ..enabled = true
-        ..signal = 'sound';
+      final store = MemoryAnalyticsStore()..enabled = true;
+      final settingsStore = MemoryScanSettingsStore()
+        ..signal = ScanSignal.sound;
       final first = RecordingAnalyticsService();
-      await createAnalytics(store, first).initialize();
+      await createAnalytics(
+        store,
+        first,
+        settingsStore: settingsStore,
+      ).initialize();
       final identifier = first.identifier;
       expect(identifier, isNotNull);
       expect(first.states.single['scan_signal'], 'sound');
+      expect(first.events.single.$2['scan_signal'], 'sound');
+      await settingsStore.writeScanSignal(ScanSignal.vibration);
       final second = RecordingAnalyticsService()
         ..systemState = {'flutter_version': '2.0'};
-      await createAnalytics(store, second).initialize();
+      await createAnalytics(
+        store,
+        second,
+        settingsStore: settingsStore,
+      ).initialize();
       expect(second.identifier, identifier);
+      expect(second.states.single['scan_signal'], 'vibration');
       expect(second.states.single['flutter_version'], '2.0');
       expect(first.systemStateLoads, 1);
       expect(second.systemStateLoads, 1);
       expect(second.events.single.$1, AnalyticsEvent.appOpened);
     },
   );
+
+  test('a failed settings read prevents analytics collection', () async {
+    final store = MemoryAnalyticsStore()..enabled = true;
+    final settingsStore = MemoryScanSettingsStore()..failReads = true;
+    final service = RecordingAnalyticsService();
+    final analytics = createAnalytics(
+      store,
+      service,
+      settingsStore: settingsStore,
+    );
+
+    await analytics.initialize();
+
+    expect(analytics.isCollecting, isFalse);
+    expect(service.systemStateLoads, 0);
+    expect(service.starts, 0);
+    expect(store.identifier, isNull);
+    await sentry.waitForEvents(1);
+    expect(sentry.events.single.tags?['operation'], 'initialize_analytics');
+  });
 
   for (final initiallyEnabled in [false, true]) {
     test(
